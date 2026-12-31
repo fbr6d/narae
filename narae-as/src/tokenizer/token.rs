@@ -1,14 +1,15 @@
 #[derive(Debug, PartialEq)]
 pub struct Token {
-    token: TokenType,
+    pub token: TokenType,
 
-    space_before: bool,
-    line: usize,
-    col: usize,
+    pub space_before: bool,
+    pub line: usize,
+    pub col: usize,
 }
 
 #[derive(Debug, PartialEq)]
 pub enum TokenType {
+    None,
     Name(String),
     Punct(String),
     Number(String),
