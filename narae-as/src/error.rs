@@ -16,4 +16,5 @@ pub enum ErrorType {
 #[derive(Debug, PartialEq)]
 pub enum ErrorLocation {
     Tokenizer,
+    Parser,
 }

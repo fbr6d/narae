@@ -1,4 +1,4 @@
-mod token;
+pub mod token;
 
 use token::*;
 
@@ -44,14 +44,18 @@ impl Tokenizer {
         }
     }
 
-    pub fn tokenize(&mut self) -> Result<&Vec<Token>, AsError> {
+    pub fn tokenize(mut self) -> Result<Vec<Token>, AsError> {
         while let Some(chr) = self.peek(0) {
+            let line = self.line;
+            let col = self.col;
+
             match chr {
                 'A'..='Z' | 'a'..='z' | '_' | '.' => {
                     self.handle_name()?;
                     if self.line_state == LineState::LineHead {
                         self.line_state = LineState::None;
                     }
+                    self.space_before = false;
                 }
                 ':' | ',' | '(' | ')' | '%' | '$' | '@' | '=' | '+' | '-' | '*' | '/' | '~'
                 | '^' | '&' | '|' | '<' | '>' | '!' => {
@@ -59,34 +63,67 @@ impl Tokenizer {
                     if self.line_state == LineState::LineHead {
                         self.line_state = LineState::None;
                     }
+                    self.space_before = false;
                 }
                 '#' => {
                     self.handle_comment()?;
                     if self.line_state == LineState::LineHead {
                         self.line_state = LineState::None;
                     }
+                    self.space_before = false;
                 }
                 '\n' | ';' | '\r' => {
                     self.handle_end()?;
-                    if chr == '\t' && self.line_state == LineState::LineHead {
+                    if chr == ';' && self.line_state == LineState::LineHead {
                         self.line_state = LineState::None;
                     }
-                    if chr == '\n' || self.start_with("\r\n") {
+                    if chr == '\n' || chr == '\r' {
                         self.line_state = LineState::LineHead;
                     }
+                    self.space_before = false;
                 }
                 '0'..='9' => {
                     self.handle_number()?;
                     if self.line_state == LineState::LineHead {
                         self.line_state = LineState::None;
                     }
+                    self.space_before = false;
+                }
+                '"' => {
+                    self.handle_string()?;
+                    if self.line_state == LineState::LineHead {
+                        self.line_state = LineState::None;
+                    }
+                    self.space_before = false;
                 }
 
-                _ => (),
+                ' ' | '\t' => {
+                    self.jump_whitespace();
+                    self.space_before = true;
+                }
+                _ => {
+                    return Err(AsError {
+                        error_type: ErrorType::None,
+                        location: ErrorLocation::Tokenizer,
+                        line,
+                        col,
+                        message: "모르는 글자".to_string(),
+                    });
+                }
             }
         }
 
-        if !matches!(self.output.last(), Some(token) if matches!(token.token, TokenType::End(_))) {
+        if if !self.output.is_empty() {
+            !matches!(
+                self.output
+                    .last()
+                    .unwrap()
+                    .token,
+                TokenType::End(_)
+            )
+        } else {
+            false
+        } {
             let line = self.line;
             let col = self.col;
             let space_before = self.space_before;
@@ -95,10 +132,12 @@ impl Tokenizer {
                 space_before,
                 line,
                 col,
+                index: self.index,
+                len: 0,
             });
         }
 
-        Ok(&self.output)
+        Ok(self.output)
     }
 }
 
@@ -107,10 +146,16 @@ impl Tokenizer {
         let line = self.line;
         let col = self.col;
         let space_before = self.space_before;
+        let index = self.index;
 
         let name_start = self.index;
 
-        if matches!(self.peek(0), Some('.')) && matches!(self.peek(1), Some(' ' | '\t')) {
+        if matches!(self.peek(0), Some('.'))
+            && !matches!(
+                self.peek(1),
+                Some('A'..='Z' | 'a'..='z' | '_' | '.' | '0'..='9' | '$')
+            )
+        {
             self.advance(1);
         } else {
             if matches!(self.peek(0), Some('.')) {
@@ -138,17 +183,16 @@ impl Tokenizer {
         let name_string = self.origianl[name_start..self.index]
             .iter()
             .collect::<String>();
+        let len = name_string.len();
 
         self.output.push(Token {
             token: TokenType::Name(name_string),
             space_before,
             line,
             col,
+            index,
+            len,
         });
-
-        if space_before {
-            self.space_before = false;
-        }
 
         Ok(())
     }
@@ -157,10 +201,67 @@ impl Tokenizer {
         let line = self.line;
         let col = self.col;
         let space_before = self.space_before;
+        let index = self.index;
 
-        if matches!(
+        if self.start_with("/*") {
+            return Err(AsError {
+                error_type: ErrorType::NotImplemented,
+                location: ErrorLocation::Tokenizer,
+                line,
+                col,
+                message: "블록 주석은 아직 허용하지 않음".to_string(),
+            });
+        }
+
+        if self.start_with("<<")
+            | self.start_with(">>")
+            | self.start_with("&&")
+            | self.start_with("||")
+            | self.start_with("<=")
+            | self.start_with(">=")
+            | self.start_with("==")
+            | self.start_with("!=")
+        {
+            self.output.push(Token {
+                token: TokenType::Punct(
+                    self.peek(0)
+                        .unwrap()
+                        .to_string()
+                        + &self
+                            .peek(1)
+                            .unwrap()
+                            .to_string(),
+                ),
+                space_before,
+                line,
+                col,
+                index,
+                len: 2,
+            });
+            self.advance(2);
+            Ok(())
+        } else if matches!(
             self.peek(0),
-            Some(':' | ',' | '(' | ')' | '%' | '$' | '@' | '+' | '-' | '*' | '/' | '~' | '^')
+            Some(
+                ':' | ','
+                    | '('
+                    | ')'
+                    | '%'
+                    | '$'
+                    | '@'
+                    | '+'
+                    | '-'
+                    | '*'
+                    | '/'
+                    | '~'
+                    | '^'
+                    | '='
+                    | '<'
+                    | '>'
+                    | '!'
+                    | '&'
+                    | '|'
+            )
         ) {
             self.output.push(Token {
                 token: TokenType::Punct(
@@ -171,50 +272,19 @@ impl Tokenizer {
                 space_before,
                 line,
                 col,
+                index,
+                len: 1,
             });
             self.advance(1);
             Ok(())
         } else {
-            if matches!(self.peek(1), Some('<' | '>' | '&' | '|' | '=')) {
-                let punct: String = self
-                    .peek(0)
-                    .unwrap()
-                    .to_string()
-                    + &self
-                        .peek(1)
-                        .unwrap()
-                        .to_string();
-
-                if matches!(
-                    &punct[..],
-                    "<<" | ">>" | "&&" | "||" | "<=" | ">=" | "==" | "!=" | "<>"
-                ) {
-                    self.output.push(Token {
-                        token: TokenType::Punct(punct),
-                        space_before,
-                        line,
-                        col,
-                    });
-                    self.advance(2);
-                    Ok(())
-                } else {
-                    Err(AsError {
-                        error_type: ErrorType::None,
-                        location: ErrorLocation::Tokenizer,
-                        line,
-                        col,
-                        message: "잘못된 punct".to_string(),
-                    })
-                }
-            } else {
-                Err(AsError {
-                    error_type: ErrorType::None,
-                    location: ErrorLocation::Tokenizer,
-                    line,
-                    col,
-                    message: "잘못된 punct".to_string(),
-                })
-            }
+            Err(AsError {
+                error_type: ErrorType::None,
+                location: ErrorLocation::Tokenizer,
+                line,
+                col,
+                message: "잘못된 punct".to_string(),
+            })
         }
     }
 
@@ -222,6 +292,7 @@ impl Tokenizer {
         let line = self.line;
         let col = self.col;
         let space_before = self.space_before;
+        let index = self.index;
 
         let comment_start = self.index;
 
@@ -235,6 +306,9 @@ impl Tokenizer {
                 while matches!(self.peek(0), Some('0'..='9')) {
                     self.advance(1);
                 }
+
+                self.jump_whitespace();
+
                 if matches!(self.peek(0), Some('"')) {
                     return Err(AsError {
                         error_type: ErrorType::NotImplemented,
@@ -258,6 +332,7 @@ impl Tokenizer {
                     "if" | "ifdef"
                         | "ifndef"
                         | "elif"
+                        | "elifdef"
                         | "elifndef"
                         | "else"
                         | "endif"
@@ -283,19 +358,34 @@ impl Tokenizer {
             }
         }
 
-        while !(matches!(self.peek(0), Some('\n')) || self.start_with("\r\n")) {
+        while !matches!(self.peek(0), Some('\n' | '\r')) {
+            if self.index >= self.origianl.len() {
+                break;
+            }
+            if self.start_with("\r") && !self.start_with("\r\n") {
+                return Err(AsError {
+                    error_type: ErrorType::None,
+                    location: ErrorLocation::Tokenizer,
+                    line,
+                    col,
+                    message: "단독 \\r 오류".to_string(),
+                });
+            }
             self.advance(1);
         }
 
         let comment = self.origianl[comment_start..self.index]
             .iter()
             .collect::<String>();
+        let len = comment.chars().count();
 
         self.output.push(Token {
             token: TokenType::Comment(comment),
             space_before,
             line,
             col,
+            index,
+            len,
         });
 
         Ok(())
@@ -305,6 +395,7 @@ impl Tokenizer {
         let line = self.line;
         let col = self.col;
         let space_before = self.space_before;
+        let index = self.index;
 
         if matches!(self.peek(0), Some('\r')) && !self.start_with("\r\n") {
             return Err(AsError {
@@ -316,24 +407,50 @@ impl Tokenizer {
             });
         }
 
-        self.output.push(Token {
-            token: TokenType::End(
-                self.peek(0)
-                    .unwrap()
-                    .to_string(),
-            ),
-            space_before,
-            line,
-            col,
-        });
+        if matches!(self.peek(0), Some('\n' | ';')) {
+            self.output.push(Token {
+                token: TokenType::End(
+                    self.peek(0)
+                        .unwrap()
+                        .to_string(),
+                ),
+                space_before,
+                line,
+                col,
+                index,
+                len: 1,
+            });
+        } else {
+            self.output.push(Token {
+                token: TokenType::End(
+                    self.peek(0)
+                        .unwrap()
+                        .to_string()
+                        + &self
+                            .peek(1)
+                            .unwrap()
+                            .to_string(),
+                ),
+                space_before,
+                line,
+                col,
+                index,
+                len: 2,
+            });
+        }
 
         if matches!(self.peek(0), Some('\n')) || self.start_with("\r\n") {
             self.line += 1;
         }
 
-        self.advance(1);
+        let cur = self.peek(0);
+        if matches!(self.peek(0), Some('\n' | ';')) {
+            self.advance(1);
+        } else if matches!(self.peek(0), Some('\r')) {
+            self.advance(2);
+        }
 
-        if matches!(self.peek(0), Some('\n')) || self.start_with("\r\n") {
+        if matches!(cur, Some('\n' | '\r')) {
             self.col = 1;
         }
 
@@ -344,6 +461,7 @@ impl Tokenizer {
         let line = self.line;
         let col = self.col;
         let space_before = self.space_before;
+        let index = self.index;
 
         let number_start = self.index;
 
@@ -358,7 +476,9 @@ impl Tokenizer {
             .iter()
             .collect::<String>();
 
-        if number.contains(|char| matches!(char, '.' | '_' | '$' | 'G'..='Z' | 'g'..='z')) {
+        if number.contains(
+            |char| matches!(char, '.' | '_' | '$' | 'G'..='W'| 'Y' | 'Z' | 'g'..='w' | 'y' | 'z'),
+        ) {
             Err(AsError {
                 error_type: ErrorType::NotImplemented,
                 location: ErrorLocation::Tokenizer,
@@ -370,17 +490,22 @@ impl Tokenizer {
             if number.starts_with("0x") | number.starts_with("0X") {
                 // 16진수
                 match u64::from_str_radix(
-                    number
-                        .trim_prefix("0x")
-                        .trim_prefix("0X"),
+                    if number.starts_with("0x") {
+                        number.trim_prefix("0x")
+                    } else {
+                        number.trim_prefix("0X")
+                    },
                     16,
                 ) {
                     Ok(_) => {
+                        let len = number.len();
                         self.output.push(Token {
                             token: TokenType::Number(number),
                             space_before,
                             line,
                             col,
+                            index,
+                            len,
                         });
                         Ok(())
                     }
@@ -394,14 +519,17 @@ impl Tokenizer {
                 }
             } else if number == "0" {
                 // 0
+                let len = number.len();
                 self.output.push(Token {
                     token: TokenType::Number(number),
                     space_before,
                     line,
                     col,
+                    index,
+                    len,
                 });
                 Ok(())
-            } else if number.starts_with("0") && number.len() != 1 {
+            } else if number.starts_with("0") && number.len() != 1 && number != "0b" {
                 // 8진수 에러
                 Err(AsError {
                     error_type: ErrorType::NotImplemented,
@@ -412,18 +540,19 @@ impl Tokenizer {
                 })
             } else {
                 if number.ends_with("b") | number.ends_with("f") {
-                    match u64::from_str_radix(
-                        number
-                            .trim_suffix("b")
-                            .trim_suffix("f"),
-                        10,
-                    ) {
+                    match number
+                        .trim_suffix(|char| char == 'b' || char == 'f')
+                        .parse::<u64>()
+                    {
                         Ok(_) => {
+                            let len = number.len();
                             self.output.push(Token {
                                 token: TokenType::Number(number),
                                 space_before,
                                 line,
                                 col,
+                                index,
+                                len,
                             });
                             Ok(())
                         }
@@ -436,13 +565,16 @@ impl Tokenizer {
                         }),
                     }
                 } else {
-                    match u64::from_str_radix(&number, 10) {
+                    match number.parse::<u64>() {
                         Ok(_) => {
+                            let len = number.len();
                             self.output.push(Token {
                                 token: TokenType::Number(number),
                                 space_before,
                                 line,
                                 col,
+                                index,
+                                len,
                             });
                             Ok(())
                         }
@@ -457,6 +589,87 @@ impl Tokenizer {
                 }
             }
         }
+    }
+
+    fn handle_string(&mut self) -> Result<(), AsError> {
+        let line = self.line;
+        let col = self.col;
+        let space_before = self.space_before;
+        let index = self.index;
+
+        self.advance(1);
+
+        let string_start = self.index;
+        while !matches!(self.peek(0), Some('"')) {
+            if matches!(self.peek(0), Some('\r' | '\n')) || self.index > self.origianl.len() {
+                return Err(AsError {
+                    error_type: ErrorType::None,
+                    location: ErrorLocation::Tokenizer,
+                    line,
+                    col,
+                    message: "닫는 따옴표 찾을 수 없음".to_string(),
+                });
+            }
+            if matches!(self.peek(0), Some('\\')) {
+                match self.peek(1) {
+                    Some('b' | 'f' | 'n' | 'r' | 't' | '"' | '\\') => {
+                        self.advance(2);
+                    }
+                    Some('0'..='3') => {
+                        if matches!(self.peek(2), Some('0'..='7'))
+                            && matches!(self.peek(3), Some('0'..='7'))
+                        {
+                            self.advance(3);
+                        } else {
+                            return Err(AsError {
+                                error_type: ErrorType::None,
+                                location: ErrorLocation::Tokenizer,
+                                line,
+                                col,
+                                message: "잘못된 이스케이프".to_string(),
+                            });
+                        }
+                    }
+                    Some(_) | None => {
+                        return Err(AsError {
+                            error_type: ErrorType::None,
+                            location: ErrorLocation::Tokenizer,
+                            line,
+                            col,
+                            message: "잘못된 이스케이프".to_string(),
+                        });
+                    }
+                }
+            } else {
+                self.advance(1);
+            }
+        }
+        self.advance(1);
+
+        let string = self.origianl[string_start..self.index - 1]
+            .iter()
+            .collect::<String>();
+        if string.contains('\0') {
+            return Err(AsError {
+                error_type: ErrorType::None,
+                location: ErrorLocation::Tokenizer,
+                line,
+                col,
+                message: "string은 NULL을 포함할 수 없습니다".to_string(),
+            });
+        }
+        let len = string.chars().count() + 2;
+
+        self.output.push(Token {
+            token: TokenType::String(string),
+            space_before,
+            line,
+            col,
+            index,
+            len,
+        });
+
+        Ok(())
     }
 }
 

@@ -1,10 +1,12 @@
-mod error;
-mod tokenizer;
+pub mod error;
+pub mod parser;
+pub mod tokenizer;
 
 use std::sync::OnceLock;
 use std::{fs, io};
 
-use crate::tokenizer::Tokenizer;
+use crate::parser::*;
+use crate::tokenizer::*;
 
 static SOURCE_TEXT: OnceLock<String> = OnceLock::new();
 
@@ -36,6 +38,12 @@ fn main() -> io::Result<()> {
     let tokens = tokenizer.tokenize().unwrap();
 
     println!("{:#?}", tokens);
+
+    let parser = Parser::from(tokens);
+
+    let statments = parser.parse().unwrap();
+
+    println!("{:#?}", statments);
 
     Ok(())
 }

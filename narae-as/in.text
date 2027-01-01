@@ -1,1 +1,2 @@
-
+nop: a: movl %rax, %ax
+s: movl %r15w, %rdx
