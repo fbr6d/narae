@@ -27,10 +27,54 @@ pub enum BodyType {
 
 #[derive(Debug, PartialEq, Clone)]
 pub enum Instruction {
+    Mov(TransferOperands),
     MovB(TransferOperands),
     MovW(TransferOperands),
     MovL(TransferOperands),
     MovQ(TransferOperands),
+
+    Add(TransferOperands),
+    AddB(TransferOperands),
+    AddW(TransferOperands),
+    AddL(TransferOperands),
+    AddQ(TransferOperands),
+
+    Sub(TransferOperands),
+    SubB(TransferOperands),
+    SubW(TransferOperands),
+    SubL(TransferOperands),
+    SubQ(TransferOperands),
+
+    And(TransferOperands),
+    AndB(TransferOperands),
+    AndW(TransferOperands),
+    AndL(TransferOperands),
+    AndQ(TransferOperands),
+
+    Or(TransferOperands),
+    OrB(TransferOperands),
+    OrW(TransferOperands),
+    OrL(TransferOperands),
+    OrQ(TransferOperands),
+
+    Xor(TransferOperands),
+    XorB(TransferOperands),
+    XorW(TransferOperands),
+    XorL(TransferOperands),
+    XorQ(TransferOperands),
+
+    Cmp(TransferOperands),
+    CmpB(TransferOperands),
+    CmpW(TransferOperands),
+    CmpL(TransferOperands),
+    CmpQ(TransferOperands),
+
+    Test(TransferOperands),
+    TestB(TransferOperands),
+    TestW(TransferOperands),
+    TestL(TransferOperands),
+    TestQ(TransferOperands),
+
     Nop,
 }
 
@@ -40,7 +84,7 @@ pub struct TransferOperands(pub (Operand, Operand));
 #[derive(Debug, PartialEq, Clone)]
 pub enum Operand {
     Reg(RegisterType),
-    Imm,
+    Imm(Box<Expression>),
     Mem(MemoryType),
 }
 
@@ -52,7 +96,11 @@ pub enum MemoryType {
 }
 
 #[derive(Debug, PartialEq, Clone)]
-pub struct AddressTuple(RegisterType, RegisterType, u8);
+pub struct AddressTuple(
+    pub Option<RegisterType>,
+    pub Option<RegisterType>,
+    pub Option<u8>,
+);
 
 #[derive(Debug, PartialEq, Clone)]
 pub enum RegisterType {

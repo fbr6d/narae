@@ -123,6 +123,12 @@ impl Parser {
         let col = token.col;
 
         match mnemonics {
+            "mov" => {
+                self.advance(1);
+                self.body = BodyType::Ins(Instruction::Mov(TransferOperands(
+                    self.handle_transfer_operand()?,
+                )));
+            }
             "movb" => {
                 self.advance(1);
                 self.body = BodyType::Ins(Instruction::MovB(TransferOperands(
@@ -147,8 +153,80 @@ impl Parser {
                     self.handle_transfer_operand()?,
                 )));
             }
+            "add" => {
+                self.advance(1);
+                self.body = BodyType::Ins(Instruction::Add(TransferOperands(
+                    self.handle_transfer_operand()?,
+                )));
+            }
+            "addb" => {
+                self.advance(1);
+                self.body = BodyType::Ins(Instruction::AddB(TransferOperands(
+                    self.handle_transfer_operand()?,
+                )));
+            }
+            "addw" => {
+                self.advance(1);
+                self.body = BodyType::Ins(Instruction::AddW(TransferOperands(
+                    self.handle_transfer_operand()?,
+                )));
+            }
+            "addl" => {
+                self.advance(1);
+                self.body = BodyType::Ins(Instruction::AddL(TransferOperands(
+                    self.handle_transfer_operand()?,
+                )));
+            }
+            "addq" => {
+                self.advance(1);
+                self.body = BodyType::Ins(Instruction::AddQ(TransferOperands(
+                    self.handle_transfer_operand()?,
+                )));
+            }
+            "sub" => {
+                self.advance(1);
+                self.body = BodyType::Ins(Instruction::Sub(TransferOperands(
+                    self.handle_transfer_operand()?,
+                )));
+            }
+            "subb" => {
+                self.advance(1);
+                self.body = BodyType::Ins(Instruction::SubB(TransferOperands(
+                    self.handle_transfer_operand()?,
+                )));
+            }
+            "subw" => {
+                self.advance(1);
+                self.body = BodyType::Ins(Instruction::SubW(TransferOperands(
+                    self.handle_transfer_operand()?,
+                )));
+            }
+            "subl" => {
+                self.advance(1);
+                self.body = BodyType::Ins(Instruction::SubL(TransferOperands(
+                    self.handle_transfer_operand()?,
+                )));
+            }
+            "subq" => {
+                self.advance(1);
+                self.body = BodyType::Ins(Instruction::SubQ(TransferOperands(
+                    self.handle_transfer_operand()?,
+                )));
+            }
+            "subq" => {
+                self.advance(1);
+                self.body = BodyType::Ins(Instruction::SubQ(TransferOperands(
+                    self.handle_transfer_operand()?,
+                )));
+            }
             _ => {
-                todo!()
+                return Err(AsError {
+                    error_type: ErrorType::None,
+                    location: ErrorLocation::Parser,
+                    line,
+                    col,
+                    message: "handle sized mnemonics 오류. 알 수 없는 토큰".to_string(),
+                });
             }
         }
 
@@ -164,61 +242,220 @@ impl Parser {
             TokenType::Punct(p) if p == "%" => {
                 self.advance(1);
                 let first = self.handle_register()?;
-
-                match self.peek(0) {
-                    Some(token) if matches!(&token.token, TokenType::Punct(p) if p == ",") => {
-                        self.advance(1);
-                        match self.peek(0) {
-                            Some(token) => match &token.token {
-                                TokenType::Punct(p) if p == "%" => {
-                                    self.advance(1);
-                                    Ok((first, self.handle_register()?))
-                                }
-                                TokenType::Punct(p)
-                                    if p == "+" || p == "-" || p == "~" || p == "!" =>
-                                {
-                                    Ok((first, self.handle_memory()?))
-                                }
-                                TokenType::Name(_) | TokenType::Number(_) => {
-                                    Ok((first, self.handle_memory()?))
-                                }
-                                _ => Err(AsError {
-                                    error_type: ErrorType::None,
-                                    location: ErrorLocation::Parser,
-                                    line,
-                                    col,
-                                    message: "잘못된 토큰".to_string(),
-                                }),
-                            },
-                            None => Err(AsError {
-                                error_type: ErrorType::None,
-                                location: ErrorLocation::Parser,
-                                line,
-                                col,
-                                message: ",뒤에 operand없음".to_string(),
-                            }),
-                        }
-                    }
-                    None | Some(_) => Err(AsError {
-                        error_type: ErrorType::None,
-                        location: ErrorLocation::Parser,
-                        line,
-                        col,
-                        message: "두번째 operand필요".to_string(),
-                    }),
-                }
+                self.expect_comma()?;
+                let second = self.handle_reg_or_memory()?;
+                Ok((first, second))
             }
             TokenType::Punct(p) if p == "$" => {
-                todo!();
+                self.advance(1);
+                let first = self.handle_imm()?;
+                self.expect_comma()?;
+                let second = self.handle_reg_or_memory()?;
+                Ok((first, second))
             }
-            _ => {
-                todo!();
+            x if is_expr_start(x) => {
+                let first = self.handle_memory()?;
+                let second = self.handle_register()?;
+                Ok((first, second))
             }
+            _ => Err(AsError {
+                error_type: ErrorType::None,
+                location: ErrorLocation::Parser,
+                line,
+                col,
+                message: "handle_transfer_operand 에러. 알 수 없는 토큰".to_string(),
+            }),
         }
     }
 
     pub fn handle_memory(&mut self) -> Result<Operand, AsError> {
-        todo!()
+        let token = self.peek(0).unwrap().clone();
+        let line = token.line;
+        let col = token.col;
+
+        if self.token_starts_with_char("(") {
+            let address_tuple = self.handle_address_tuple()?;
+            Ok(Operand::Mem(MemoryType::AddressTuple(None, address_tuple)))
+        } else if is_expr_start(&token.token) {
+            let expr = self.handle_expression()?;
+            if self.token_starts_with_char("(") {
+                if self.is_rip_relative_then_consume()? {
+                    Ok(Operand::Mem(MemoryType::RipRelative(expr)))
+                } else {
+                    let address_tuple = self.handle_address_tuple()?;
+                    Ok(Operand::Mem(MemoryType::AddressTuple(
+                        Some(expr),
+                        address_tuple,
+                    )))
+                }
+            } else {
+                Ok(Operand::Mem(MemoryType::InstructionValue(expr)))
+            }
+        } else {
+            Err(AsError {
+                error_type: ErrorType::None,
+                location: ErrorLocation::Parser,
+                line,
+                col,
+                message: "handle memory 에러. 알 수 없는 토큰".to_string(),
+            })
+        }
+    }
+
+    pub fn handle_address_tuple(&mut self) -> Result<AddressTuple, AsError> {
+        let token = self.peek(0).unwrap().clone();
+        let line = token.line;
+        let col = token.col;
+        self.advance(1);
+
+        if self.token_starts_with_char("%") {
+            self.advance(1);
+            let address_register = if let Operand::Reg(address_register) = self.handle_register()? {
+                address_register
+            } else {
+                panic!()
+            };
+            if self.token_starts_with_char(",") {
+                self.advance(1);
+                if self.token_starts_with_char("%") {
+                    let index_register =
+                        if let Operand::Reg(index_register) = self.handle_register()? {
+                            index_register
+                        } else {
+                            panic!()
+                        };
+                    if self.token_starts_with_char(",") {
+                        self.advance(1);
+                        if self.token_starts_with_char("1") {
+                            Ok(AddressTuple(
+                                Some(address_register),
+                                Some(index_register),
+                                Some(1),
+                            ))
+                        } else if self.token_starts_with_char("2") {
+                            Ok(AddressTuple(
+                                Some(address_register),
+                                Some(index_register),
+                                Some(2),
+                            ))
+                        } else if self.token_starts_with_char("4") {
+                            Ok(AddressTuple(
+                                Some(address_register),
+                                Some(index_register),
+                                Some(4),
+                            ))
+                        } else if self.token_starts_with_char("8") {
+                            Ok(AddressTuple(
+                                Some(address_register),
+                                Some(index_register),
+                                Some(8),
+                            ))
+                        } else {
+                            Err(AsError {
+                                error_type: ErrorType::None,
+                                location: ErrorLocation::Parser,
+                                line,
+                                col,
+                                message: "handle address tuple 에러. 잘못된 scale".to_string(),
+                            })
+                        }
+                    } else {
+                        Ok(AddressTuple(
+                            Some(address_register),
+                            Some(index_register),
+                            None,
+                        ))
+                    }
+                } else {
+                    Err(AsError {
+                        error_type: ErrorType::None,
+                        location: ErrorLocation::Parser,
+                        line,
+                        col,
+                        message: "handle address tuple 에러.레지스터가 와야 함".to_string(),
+                    })
+                }
+            } else {
+                Ok(AddressTuple(Some(address_register), None, None))
+            }
+        } else if self.token_starts_with_char(",") {
+            self.advance(1);
+            let index_register = if let Operand::Reg(index_register) = self.handle_register()? {
+                index_register
+            } else {
+                panic!()
+            };
+            if self.token_starts_with_char(",") {
+                self.advance(1);
+                if self.token_starts_with_char("1") {
+                    Ok(AddressTuple(None, Some(index_register), Some(1)))
+                } else if self.token_starts_with_char("2") {
+                    Ok(AddressTuple(None, Some(index_register), Some(2)))
+                } else if self.token_starts_with_char("4") {
+                    Ok(AddressTuple(None, Some(index_register), Some(4)))
+                } else if self.token_starts_with_char("8") {
+                    Ok(AddressTuple(None, Some(index_register), Some(8)))
+                } else {
+                    Err(AsError {
+                        error_type: ErrorType::None,
+                        location: ErrorLocation::Parser,
+                        line,
+                        col,
+                        message: "handle address tuple 에러. 잘못된 scale".to_string(),
+                    })
+                }
+            } else {
+                Ok(AddressTuple(None, Some(index_register), None))
+            }
+        } else {
+            Err(AsError {
+                error_type: ErrorType::None,
+                location: ErrorLocation::Parser,
+                line,
+                col,
+                message: "handle address tuple 에러 알 수 없는 토큰.".to_string(),
+            })
+        }
+    }
+
+    pub fn handle_imm(&mut self) -> Result<Operand, AsError> {
+        let token = self.peek(0).unwrap().clone();
+        let line = token.line;
+        let col = token.col;
+        self.advance(1);
+
+        let expr = self.handle_expression()?;
+        Ok(Operand::Imm(expr))
+    }
+
+    pub fn handle_reg_or_memory(&mut self) -> Result<Operand, AsError> {
+        let token = self.peek(0).unwrap().clone();
+        let line = token.line;
+        let col = token.col;
+
+        match self.peek(0) {
+            Some(token) => match &token.token {
+                TokenType::Punct(p) if p == "%" => {
+                    self.advance(1);
+                    Ok(self.handle_register()?)
+                }
+                x if is_memory_start(x) => Ok(self.handle_memory()?),
+                _ => Err(AsError {
+                    error_type: ErrorType::None,
+                    location: ErrorLocation::Parser,
+                    line,
+                    col,
+                    message: "잘못된 토큰".to_string(),
+                }),
+            },
+            None => Err(AsError {
+                error_type: ErrorType::None,
+                location: ErrorLocation::Parser,
+                line,
+                col,
+                message: ",뒤에 operand없음".to_string(),
+            }),
+        }
     }
 
     pub fn handle_register(&mut self) -> Result<Operand, AsError> {
@@ -613,6 +850,41 @@ impl Parser {
         }
     }
 
+    pub fn token_starts_with_char(&self, str: &str) -> bool {
+        if let Some(token) = self.peek(0) {
+            match &token.token {
+                TokenType::Name(name) => name.starts_with(&str.to_ascii_lowercase()),
+                TokenType::Punct(punct) => punct.starts_with(&str.to_ascii_lowercase()),
+                TokenType::Number(number) => number.starts_with(&str.to_ascii_lowercase()),
+                TokenType::String(string) => string.starts_with(&str.to_ascii_lowercase()),
+                TokenType::Comment(comment) => comment.starts_with(&str.to_ascii_lowercase()),
+                TokenType::End(end) => end.starts_with(&str.to_ascii_lowercase()),
+            }
+        } else {
+            false
+        }
+    }
+
+    pub fn expect_comma(&mut self) -> Result<(), AsError> {
+        let token = self.peek(0).unwrap().clone();
+        let line = token.line;
+        let col = token.col;
+
+        match self.peek(0) {
+            Some(token) if matches!(&token.token, TokenType::Punct(p) if p == ",") => {
+                self.advance(1);
+                Ok(())
+            }
+            None | Some(_) => Err(AsError {
+                error_type: ErrorType::None,
+                location: ErrorLocation::Parser,
+                line,
+                col,
+                message: "comma 필요".to_string(),
+            }),
+        }
+    }
+
     pub fn handle_fixed_mnemonics(&mut self, mnemonics: &str) -> Result<(), AsError> {
         let token = self.peek(0).unwrap().clone();
         let line = token.line;
@@ -723,8 +995,52 @@ impl Parser {
     pub fn is_new_ident(&self, str: &str) -> bool {
         !self.labels.contains_key(str)
     }
+
+    pub fn is_rip_relative_then_consume(&mut self) -> Result<bool, AsError> {
+        let token = self.peek(0).unwrap();
+        let line = token.line;
+        let col = token.col;
+        if self.token_starts_with_char("(") {
+            self.advance(1);
+            if self.token_starts_with_char("%") {
+                self.advance(1);
+                if self.token_starts_with_char("rip") {
+                    self.advance(1);
+                    if self.token_starts_with_char(")") {
+                        Ok(true)
+                    } else {
+                        Err(AsError {
+                            error_type: ErrorType::None,
+                            location: ErrorLocation::Parser,
+                            line,
+                            col,
+                            message: "rip relative 오류. 닫는 )없음".to_string(),
+                        })
+                    }
+                } else {
+                    self.advance(-2);
+                    Ok(false)
+                }
+            } else {
+                self.advance(-1);
+                Ok(false)
+            }
+        } else {
+            Ok(false)
+        }
+    }
 }
 
 pub fn is_register_name(str: &str) -> bool {
     REGISTER.contains(&&str.to_ascii_lowercase()[..])
+}
+
+pub fn is_memory_start(token: &TokenType) -> bool {
+    is_expr_start(token)
+}
+
+pub fn is_expr_start(token: &TokenType) -> bool {
+    matches!(token, TokenType::Name(_) | TokenType::Number(_))
+        || matches!(token, TokenType::Punct(p)
+                if matches!(p.as_str(), "+" | "-" | "~" | "!" | "("))
 }

@@ -1,8 +1,4 @@
-use crate::{
-    error::{AsError, ErrorLocation, ErrorType},
-    parser::{Parser, expression},
-    tokenizer::token::TokenType,
-};
+use crate::{error::*, parser::*, tokenizer::token::TokenType};
 
 #[derive(Debug, PartialEq, Clone)]
 pub enum Expression {
@@ -112,29 +108,83 @@ pub fn punct_to_enum(str: &str) -> BinOp {
 }
 
 impl Parser {
-    pub fn handle_expression(&mut self, floor: usize) -> Result<Box<Expression>, AsError> {
+    pub fn handle_expression(&mut self) -> Result<Box<Expression>, AsError> {
         let token = self.peek(0).unwrap().clone();
         let line = token.line;
         let col = token.col;
 
-        let mut left = Box::new(Expression::Term(self.handle_term()?));
+        let mut expr_vec = Vec::new();
+        let mut binop_vec: Vec<String> = Vec::new();
+
         loop {
+            expr_vec.push(Box::new(Expression::Term(self.handle_term()?)));
+
             if let Some(token) = self.peek(0)
-                && let TokenType::Punct(punct) = &token.token
+                && let TokenType::Punct(op1) = &token.token
+                && (punct_to_floor(op1) != 7)
             {
-                let punct = punct.clone();
-                if punct_to_floor(&punct) < floor {
-                    let binop = punct_to_enum(&punct);
-                    self.advance(1);
-                    let right = self.handle_expression(punct_to_floor(&punct))?;
-                    left = Box::new(Expression::Calc(binop, left, right));
-                } else {
-                    return Ok(left);
+                while let Some(op2) = binop_vec.last()
+                    && punct_to_floor(op1) >= punct_to_floor(op2)
+                {
+                    let op2 = binop_vec.pop().unwrap();
+                    let right = if let Some(expr) = expr_vec.pop() {
+                        expr
+                    } else {
+                        return Err(AsError {
+                            error_type: ErrorType::None,
+                            location: ErrorLocation::Parser,
+                            line,
+                            col,
+                            message: "오른쪽 연산자 없음".to_string(),
+                        });
+                    };
+                    let left = if let Some(expr) = expr_vec.pop() {
+                        expr
+                    } else {
+                        return Err(AsError {
+                            error_type: ErrorType::None,
+                            location: ErrorLocation::Parser,
+                            line,
+                            col,
+                            message: "왼쪽 연산자 없음".to_string(),
+                        });
+                    };
+                    expr_vec.push(Box::new(Expression::Calc(punct_to_enum(&op2), left, right)));
                 }
+                binop_vec.push(op1.clone());
+                self.advance(1);
             } else {
-                return Ok(left);
+                break;
             }
         }
+
+        while let Some(op) = binop_vec.pop() {
+            let right = if let Some(expr) = expr_vec.pop() {
+                expr
+            } else {
+                return Err(AsError {
+                    error_type: ErrorType::None,
+                    location: ErrorLocation::Parser,
+                    line,
+                    col,
+                    message: "오른쪽 연산자 없음".to_string(),
+                });
+            };
+            let left = if let Some(expr) = expr_vec.pop() {
+                expr
+            } else {
+                return Err(AsError {
+                    error_type: ErrorType::None,
+                    location: ErrorLocation::Parser,
+                    line,
+                    col,
+                    message: "왼쪽 연산자 없음".to_string(),
+                });
+            };
+            expr_vec.push(Box::new(Expression::Calc(punct_to_enum(&op), left, right)));
+        }
+
+        Ok(expr_vec.pop().unwrap())
     }
 
     pub fn handle_term(&mut self) -> Result<Box<Term>, AsError> {
@@ -212,7 +262,7 @@ impl Parser {
                     )))
                 } else if punct == "(" {
                     self.advance(1);
-                    let out = Ok(Box::new(Term::GroupedExpr(self.handle_expression(7)?)));
+                    let out = Ok(Box::new(Term::GroupedExpr(self.handle_expression()?)));
                     if let Some(token) = self.peek(0)
                         && let TokenType::Punct(p) = &token.token
                     {
